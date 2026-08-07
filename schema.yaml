@@ -1,0 +1,274 @@
+# ==========================================================
+# NetScaler to F5 BIG-IP Conversion Schema
+# ==========================================================
+
+# ----------------------------------------------------------
+# Basic Network Entities
+# ----------------------------------------------------------
+server:
+  key_attribute: name
+  attributes:
+    - name
+    - ipAddress
+    - state
+    - ipMapping
+    - td
+  f5_mapping:
+    object_type: "ltm node"
+    attribute_map:
+      name: "name"
+      ipAddress: "address"
+      state: "state"
+    generation_notes: "NetScaler 서버는 F5 노드와 1:1로 매핑됩니다."
+
+service:
+  key_attribute: name
+  attributes:
+    - name
+    - serverName
+    - serviceType
+    - port
+    - state
+    - maxClient
+    - healthMonitor
+    - maxReq
+    - cacheable
+    - cip
+    - usip
+    - pathMonitor
+    - useproxyport
+    - sp
+    - cltTimeout
+    - svrTimeout
+    - customServerID
+    - cka
+    - tcpb
+    - cmp
+    - maxBandwidth
+    - downStateFlush
+    - ipMapping
+    - appflowLog
+    - td
+    - processLocal
+    - monConnectionClose
+    - noDefaultBindings
+    - ssl3
+    - dtls1
+  relations:
+    - type: "uses_monitor"
+      target_entity: "lb_monitor"
+      command: "bind service"
+      target_keyword: "-monitorName"
+  f5_mapping:
+    object_type: "ltm pool member"
+    relation_map:
+      uses_monitor: "monitor"
+    attribute_map:
+      serverName: "node_name"
+      port: "port"
+      state: "state"
+    dynamic_profiles:
+      - profile_type: "tcp"
+        attribute_map:
+          cltTimeout: "idle-timeout"
+          svrTimeout: "idle-timeout"
+      - profile_type: "http"
+        attribute_map:
+          cip: "x-forwarded-for"
+
+# ----------------------------------------------------------
+# Load Balancing Entities
+# ----------------------------------------------------------
+lb_vserver:
+  key_attribute: name
+  attributes:
+    - name
+    - serviceType
+    - ipAddress
+    - port
+    - state
+    - persistenceType
+    - lbMethod
+    - comment
+    - m
+    - httpProfileName  # [신규] HTTP 프로파일 이름을 위한 속성 추가
+  relations:
+    - type: "binds_service"
+      target_entity: "service"
+      command: "bind lb vserver"
+    - type: "binds_rewrite_policy"
+      target_entity: "rewrite_policy"
+      command: "bind lb vserver"
+      target_keyword: "-policyName"
+    - type: "binds_responder_policy"
+      target_entity: "responder_policy"
+      command: "bind lb vserver"
+      target_keyword: "-policyName"
+    - type: "has_backup"
+      target_entity: "lb_vserver"
+      command: "add lb vserver"
+      target_keyword: "-backupVServer"
+  f5_mapping:
+    object_type: "ltm virtual"
+    attribute_map:
+      name: "name"
+      ipAddress: "destination_ip"
+      port: "destination_port"
+      state: "state"
+      persistenceType: "persistence_profile"
+      lbMethod: "load-balancing-mode"
+    relation_map:
+      binds_service: "pool"
+      binds_rewrite_policy: "policies"
+      binds_responder_policy: "policies"
+    generation_rules:
+      - object_type: "ltm pool"
+        naming_convention: "pool_{{source.name | sanitize}}"
+        member_source_relation: "binds_service"
+        member_attribute_map:
+          serverName: "node_name"
+          port: "port"
+    generation_notes: |
+      하나의 vserver에 바인딩된 모든 service들은 'generation_rules'에 따라 하나의 F5 'ltm pool'에 속한 member가 됩니다.
+
+# ----------------------------------------------------------
+# Monitoring Entities
+# ----------------------------------------------------------
+lb_monitor:
+  key_attribute: name
+  attributes:
+    # Positional attributes for 'add' command
+    - name
+    - type
+    # Keyword attributes for 'add' and 'set' commands
+    - deviation
+    - interval
+    - resptimeout
+    - downTime
+    - grpcStatusCode
+    - query
+    - queryType
+    - LRTM  # [신규] LRTM 속성 추가
+    - destPort
+    - destIP
+    - send
+    - recv
+    - respCode
+    - httpRequest
+    - retries
+    - failureRetries
+    - successRetries
+    - transparent
+  f5_mapping:
+    object_type: "ltm monitor"
+    generation_notes: |
+      NetScaler의 'lb monitor'는 F5의 'ltm monitor'로 변환됩니다.
+      NetScaler의 모니터 'type'(HTTP-ECV, TCP, DNS 등)에 따라 F5 모니터의 종류(http, tcp, dns)와 세부 파라미터가 결정되어야 합니다.
+      예: NetScaler의 -send/-recv는 F5 http 모니터의 send/recv 문자열이 됩니다.
+
+# ----------------------------------------------------------
+# SSL Related Entities
+# ----------------------------------------------------------
+ssl_vserver:
+  key_attribute: name
+  attributes:
+    - name
+    - ssl3
+    - tls1
+    - tls11
+    - dtls1
+  relations:
+    - type: "binds_cipher"
+      target_entity: "ssl_cipher"
+      command: "bind ssl vserver"
+      target_keyword: "-cipherName"
+    - type: "binds_certkey"
+      target_entity: "ssl_certKey"
+      command: "bind ssl vserver"
+      target_keyword: "-certkeyName"
+  f5_mapping:
+    object_type: "ltm virtual profile_binding"
+    relation_map:
+      binds_cipher: "profiles add"
+      binds_certkey: "profiles add"
+    generation_notes: |
+      'bind ssl vserver' 명령어는 관련된 객체로부터 생성된 F5 client-ssl 프로파일을 ltm virtual에 추가하는 명령으로 변환됩니다.
+
+ssl_certKey:
+  key_attribute: certkeyName
+  attributes:
+    - certkeyName
+    - cert
+    - key
+    - inform
+    - expiryMonitor
+    - bundle
+  relations:
+    - type: "links_cert"
+      target_entity: "ssl_certKey"
+      command: "link ssl certKey"
+  f5_mapping:
+    object_type: "ltm profile client-ssl"
+    generation_notes: |
+      'add ssl certKey'와 'link ssl certKey' 정보는 하나의 F5 'client-ssl' 프로파일을 생성하는 데 사용됩니다.
+      인증서/키 파일은 사용자가 직접 업로드해야 하므로, tmsh 명령어는 기본 프로파일을 생성하고 수동 작업을 안내하는 주석을 포함합니다.
+
+ssl_cipher:
+  key_attribute: name
+  relations:
+    - type: "binds_cipher_suite"
+      command: "bind ssl cipher"
+  f5_mapping:
+    # [수정] 변환 목표를 'ltm cipher group'으로 변경
+    object_type: "ltm cipher group"
+    generation_notes: |
+      NetScaler Cipher Group은 F5의 'ltm cipher group' 객체를 생성하는 것으로 변환됩니다.
+      이 그룹은 'f5-secure'와 같은 내장 그룹을 참조하거나, bind된 cipher 목록으로 구성됩니다.
+
+# ----------------------------------------------------------
+# Policy Engine Entities
+# ----------------------------------------------------------
+rewrite_policy:
+  key_attribute: name
+  attributes:
+    - name
+    - rule
+    - action
+  relations:
+    - type: "uses_action"
+      target_entity: "rewrite_action"
+      command: "add rewrite policy"
+  f5_mapping:
+    object_type: "ltm rule"
+    generation_notes: |
+      NetScaler Policy는 F5 iRule로 변환하는 것을 권장합니다. 수동 변환을 위한 iRule 생성 명령어와 원본 명령어를 주석으로 제공합니다.
+
+rewrite_action:
+  key_attribute: name
+  attributes:
+    - name
+    - type
+    - headerName
+    - expression
+
+responder_policy:
+  key_attribute: name
+  attributes:
+    - name
+    - rule
+    - action
+    - builtinAction # [신규] RESET, DROP 등 내장 동작을 위한 속성
+  relations:
+    - type: "uses_action"
+      target_entity: "responder_action"
+      command: "add responder policy"
+  f5_mapping:
+    object_type: "ltm rule"
+    generation_notes: |
+      NetScaler Policy는 F5 iRule로 변환하는 것을 권장합니다. 수동 변환을 위한 iRule 생성 명령어와 원본 명령어를 주석으로 제공합니다.
+
+responder_action:
+  key_attribute: name
+  attributes:
+    - name
+    - type

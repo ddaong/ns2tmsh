@@ -1,0 +1,29 @@
+{
+  "lb_vserver": {
+    "keyAttribute": "name",
+    "attributes": [
+      "name",
+      "serviceType",
+      "ipV46",
+      "port",
+      "state"
+    ],
+    "relations": [
+      {
+        "type": "binds_service",
+        "targetEntity": "service",
+        "command": "bind lb vserver"
+      }
+    ]
+  },
+  "service": {
+    "keyAttribute": "name",
+    "attributes": [
+      "name",
+      "serverName",
+      "serviceType",
+      "port",
+      "state"
+    ]
+  }
+}
